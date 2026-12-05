@@ -1,0 +1,46 @@
+rules_version = '2';
+// XYZ Company MIS & Sales. Publish in Firebase console > Firestore Database > Rules.
+// Roles (stored in roles/{uid}): admin = everything, editor = upload and edit data, viewer = read only.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn()  { return request.auth != null; }
+    function myRole()    { return get(/databases/$(database)/documents/roles/$(request.auth.uid)).data.role; }
+    function hasRole()   { return signedIn() && exists(/databases/$(database)/documents/roles/$(request.auth.uid)); }
+    function isAdmin()   { return hasRole() && myRole() == 'admin'; }
+    function canEdit()   { return hasRole() && (myRole() == 'admin' || myRole() == 'editor'); }
+    // true only until the very first Admin has been created
+    function setupOpen() { return !exists(/databases/$(database)/documents/config/setup); }
+
+    // Names shown on the sign-in screen (no passwords, no figures)
+    match /public/logins {
+      allow read: if true;
+      allow write: if isAdmin() || (signedIn() && setupOpen());
+    }
+
+    match /config/setup {
+      allow read: if signedIn();
+      allow create: if signedIn() && setupOpen();
+    }
+
+    match /roles/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow create: if isAdmin() ||
+        (signedIn() && setupOpen() && request.auth.uid == uid && request.resource.data.role == 'admin');
+      allow update, delete: if isAdmin();
+    }
+
+    // MIS figures
+    match /months/{id}  { allow read: if hasRole(); allow write: if canEdit(); }
+    match /years/{id}   { allow read: if hasRole(); allow write: if canEdit(); }
+    match /ref/{id}     { allow read: if hasRole(); allow write: if canEdit(); }
+    match /backups/{id} { allow read: if hasRole(); allow write: if canEdit(); }
+
+    // Sales figures and targets
+    match /chunks/{id}   { allow read: if hasRole(); allow write: if canEdit(); }
+    match /uploads/{id}  { allow read: if hasRole(); allow write: if canEdit(); }
+    match /settings/{id} { allow read: if hasRole(); allow write: if isAdmin(); }
+
+    match /{document=**} { allow read, write: if false; }
+  }
+}
